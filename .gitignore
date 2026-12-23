@@ -1,0 +1,7 @@
+__pycache__/
+# 專案檔和匯出不要進版控
+*.kpr
+*.vfx
+*.raw
+*.html
+*.png
