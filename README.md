@@ -47,3 +47,7 @@ python -X utf8 examples/check_panel.py 舊.vfx 新.vfx 比對資料夾
 KV STUDIO 繁體中文 Ver.12G、VT STUDIO 簡體中文 Ver.8G、1920×1080、縮放 100%。其他版本、語言要自己重量：用 `hiddenwin.screenshot()` 擷一張，改程式最上面的數字和按鈕文字。
 
 做法和踩過的雷：[KV STUDIO](kvstudio/README.md)、[VT STUDIO](vtstudio/README.md)。
+
+## 授權
+
+[MIT](LICENSE)。只包含這裡的程式和說明；KV STUDIO 和 VT STUDIO 是 KEYENCE 的軟體，照它們自己的使用許可。
