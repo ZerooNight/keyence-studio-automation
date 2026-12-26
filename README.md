@@ -10,7 +10,9 @@
 
 | | 工具 | 做什麼 |
 |---|---|---|
+| 燒之前 | `examples/check_release.py` | **一起查。** PLC 轉換、撞名，人機打開、校驗、畫面比對，兩邊的變數配不配。沒有人機就只查 PLC |
 | KV STUDIO | `kvstudio/kvbatch.py` | **平常用這個。** 一次做好幾份：改 → 轉換 → 存檔 → 匯出 → 列出差在哪 → 存成新資料夾 |
+| | `kvstudio/kvcheck.py` | 只看不改：轉換得過嗎，匯出變數表 |
 | | `kvstudio/kvstudio.py` | 每個動作：迴路、ST、注釋、模組、功能塊、結構、變數、整個專案替換 |
 | | `kvstudio/kvparse.py` | 匯出的 HTML → 「IF 條件 THEN 動作」文字，好搜尋、好比對、可以放 git |
 | | `kvstudio/kvdiff.py` | 比兩版程式，不看行號 |
@@ -19,18 +21,21 @@
 | VT STUDIO | `examples/check_panel.py` | **平常用這個。** 打開、校驗、每頁每種狀態擷圖、做成一頁前後對照 |
 | | `vtstudio/vtstudio.py` | 上面的每一步單獨跑，還有切語言、多狀態燈、讀元件的屬性視窗 |
 | | `vtstudio/imgdiff.py` | 比兩批擷圖 |
+| | `vtstudio/pair.py` | 人機用到的每個變數，這份 PLC 裡有沒有、型別一不一樣、號有沒有移位 |
+| | `vtstudio/vfx.py` | 不開 VT STUDIO，直接讀寫 `.vfx`：頁、文字、變數、接點，改靜態文字。**非官方，見下面** |
 
 ## 說明
 
 - [KV STUDIO：怎麼改程式、遇過的問題](kvstudio/README.md)
 - [VT STUDIO：檢查人機檔、遇過的問題](vtstudio/README.md)
+- [`.vfx` 的格式](vtstudio/VFX_FORMAT.md)
 - [不用 PLC 的模擬](kvstudio/SIMULATION.md)
 - [電腦上沒問題，上機才會遇到的](ON_MACHINE.md)
 - [原理：為什麼看不到也能操作](HOW_IT_WORKS.md)
 
 ## 開始用
 
-Windows、Python 3（用 3.12 測過），不用裝其他套件。
+Windows、Python 3（用 3.12 測過），不用裝其他套件。讀寫 `.vfx` 的兩個工具要另外裝 Node.js。
 
 先看它動。這個不需要 KEYENCE 的軟體，跑完看它擷的 `hidden_demo.png`：
 
@@ -44,7 +49,13 @@ python -X utf8 examples/hidden_demo.py
 python -X utf8 kvstudio/kvbatch.py D:\專案\MyPlc D:\專案\結果 v2=examples/edit_ladder.py
 ```
 
-檢查人機檔：
+燒之前（沒有人機就不要寫 `--panel`、`--old-panel`）：
+
+```powershell
+python -X utf8 examples/check_release.py D:\專案\結果 --plc D:\專案\新版 --old-plc D:\專案\舊版 --panel 新.vfx --old-panel 舊.vfx
+```
+
+只檢查人機檔：
 
 ```powershell
 python -X utf8 examples/check_panel.py 舊.vfx 新.vfx D:\專案\比對
@@ -56,11 +67,27 @@ python -X utf8 examples/check_panel.py 舊.vfx 新.vfx D:\專案\比對
 
 | | 要什麼 |
 |---|---|
-| `tests/test_sim.py`、`tests/test_tools.py` | 什麼都不用，幾秒鐘 |
+| `tests/test_sim.py`、`test_tools.py`、`test_vfx.py`、`test_release.py` | 什麼都不用，幾秒鐘 |
 | `tests/live_kv.py <專案>` | 真的開 KV STUDIO，把每個動作做一次再拆掉，確認專案沒有變 |
 | `tests/live_vt.py <檔.vfx>` | 真的開 VT STUDIO，把每種檢查跑一次 |
 
 換了版本、語言、螢幕大小，先跑後面兩個。
+
+## 給 Claude Code 用
+
+這個資料夾本身就是一個技能（[SKILL.md](SKILL.md)）。放進技能的資料夾，碰到 KV STUDIO、VT STUDIO 的工作就會自己照這套做：
+
+```powershell
+git clone https://github.com/ZerooNight/keyence-studio-automation "$HOME\.claude\skills\keyence-studio-automation"
+```
+
+## 直接改 `.vfx` 的風險
+
+格式是比對自己的檔案看出來的，KEYENCE 沒有公開，也不保證下一版一樣。**改壞的檔可能在電腦上看起來正常，到機台上才跳錯。**
+
+- 用之前自己看過 VT STUDIO 的使用許可，能不能這樣用由你自己判斷。
+- 只改複本，一定存成新檔，改完跑 `check_release.py`，舊檔留著。
+- 不認得的內容，工具會停下來，不會猜。
 
 ## 安全
 
@@ -68,7 +95,7 @@ python -X utf8 examples/check_panel.py 舊.vfx 新.vfx D:\專案\比對
 
 - **只碰複本。** 開檔前先複製，原本的專案不會被寫到。結果要存到新資料夾，不會覆蓋。
 - **不連 PLC。** 沒有做傳送、監視、線上編輯，請不要加。
-- **不解密碼。** 有密碼保護的功能塊一律按取消。
+- **不解密碼。** 有密碼保護的功能塊一律按取消；`.vfx` 裡跟密碼有關的地方，工具和說明都不碰。
 - **改之前先核對。** `replace_rung` 要給原本的內容，對不上就停。
 - **轉換沒有錯誤，不代表程式是對的。** 下載前要有人看過、在機台上照順序試。
 

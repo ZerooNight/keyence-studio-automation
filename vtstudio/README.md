@@ -6,6 +6,8 @@
 python -X utf8 examples/check_panel.py 舊.vfx 新.vfx 結果資料夾
 ```
 
+連 PLC 一起查用 `examples/check_release.py`，它會跑這一個，再多查變數配不配。
+
 一次做完四件事，最後開「前後對照.html」看：
 
 1. **真的打開**，記下跳出來的視窗。
@@ -15,13 +17,29 @@ python -X utf8 examples/check_panel.py 舊.vfx 新.vfx 結果資料夾
 
 這四件看不到的，要另外做：
 
-- **變數接對了嗎**：`vtstudio.py props` 開屬性視窗看。聯鎖的方向很容易看反：常閉接點是位元 OFF 時按不動，常開接點是位元 ON 時按不動。
+- **PLC 裡有沒有這些變數**：`pair.py 人機.vfx Variable.txt`。PLC 改過變數就一定要跑，人機沒有改也一樣。
+- **變數接對了嗎**：接到別的、但是存在的變數，`pair.py` 看不出來。`vtstudio.py props` 開屬性視窗看。聯鎖的方向很容易看反：常閉接點是位元 OFF 時按不動，常開接點是位元 ON 時按不動。
 - **多狀態燈的每一個狀態**：預覽模式只停在第一個，常常是空白，字錯了、太小了都看不到。用 `vtstudio.py lamps` 一個一個切。
 - **每一種語言**：加 `--lang 1` 再擷一次。英文比較長，最容易被切掉的是按鍵上的字。
 - **按住幾秒**：畫面上寫「按住 2 秒」，不代表真的設成 2 秒，要看屬性。
 - **顯示控制、按不動時變灰**：預覽看不到，靠屬性視窗核對，再上機看。
 
-**四件都過，上機還是可能出錯**，見 [上機才會遇到的問題](../ON_MACHINE.md)。舊的那一份要留著，出錯可以馬上傳回去。
+**都過了，上機還是可能出錯**，見 [上機才會遇到的問題](../ON_MACHINE.md)。舊的那一份要留著，出錯可以馬上傳回去。
+
+## 不開 VT STUDIO 直接讀寫
+
+```python
+from vfx import Vfx
+doc = Vfx.open('panel.vfx')
+doc.pages()                           # {頁號: 頁名}
+doc.texts(100)                        # 第 100 頁的靜態文字和位置
+doc.links()                           # 每一頁接到哪台 PLC 的哪個變數
+doc.variables()[0].find('A.B[3].C')   # 變數的型別和號
+doc.retext(100, '啟動', '開始')
+doc.save('panel_new.vfx')             # 不會覆蓋；用原本那個檔的標頭包起來
+```
+
+要 Node.js（壓縮用）。其他要改的，看 [VFX_FORMAT.md](VFX_FORMAT.md)，用 `elements` 切開、`set_page` 放回去；切不完的不會存。改完一定要用上面的檢查真的打開一次。
 
 ## 遇到問題時
 

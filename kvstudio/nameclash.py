@@ -42,6 +42,9 @@ def clashes(new, olds):
 
 def main(new, *folders):
     olds = [p for f in folders for p in projects(f) if os.path.abspath(p) != os.path.abspath(new)]
+    if not olds:
+        print('沒有找到舊專案，等於沒有查：', *folders)
+        return 1
     bad = clashes(new, olds)
     for (name, a, b), where in bad.items():
         print('「%s」現在是%s，以前是%s。例如 %s（共 %d 個）' % (name, a, b, where[-1], len(where)))

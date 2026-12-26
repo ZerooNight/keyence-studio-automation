@@ -76,6 +76,7 @@ class Names(unittest.TestCase):
             self.assertEqual(nameclash.clashes(new, [old]), {('PANEL', '結構', '程式'): [old]})
             self.assertEqual(nameclash.projects(os.path.join(d, 'old')), [old])
             self.assertEqual(nameclash.main(new, os.path.join(d, 'old')), 1)
+            self.project(os.path.join(d, 'old', 'v2'), 'Main.mod', 'Data.kst')
             self.assertEqual(nameclash.main(old, os.path.join(d, 'old')), 0)
 
     def test_full_width_letters_count_as_the_same_name(self):
@@ -158,6 +159,13 @@ class Images(unittest.TestCase):
             t = Path(page).read_text('utf-8')
             self.assertEqual((t.count('src="old/moved.png"'), t.count('src="new/moved.png"'), 'same.png' in t), (1, 1, False))
             self.assertIn('left:5.00%;top:30.00%;width:25.00%;height:20.00%', t)
+
+
+class NothingToCompare(unittest.TestCase):
+    def test_folder_without_old_projects_is_not_a_pass(self):
+        import nameclash
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(nameclash.main(d, d), 1)
 
 
 if __name__ == '__main__':
