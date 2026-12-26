@@ -43,7 +43,8 @@ def panel(pages, *tables):
     va = b''
     for x in tables:
         z = zlib.compress(x)
-        va += I(len(z) + 5, 1, len(z)) + z + b'\0'
+        pad = b'\0' * (len(z) % 2)                       # VT STUDIO 補成雙數
+        va += I(4 + len(z) + len(pad), 1, len(z)) + z + pad
     return b'\0' * 5000 + b'PG\0\4' + I(16 + len(pg)) + b'\0' * 16 + pg + b'\0' * 4 + b'SC\0\4' + I(len(pages)) + sc + b'VA\0\4' + va + I(0, 0, 0) + b'\0' * 16
 
 
@@ -62,6 +63,14 @@ class Read(unittest.TestCase):
         t = Vfx(panel({1: []}, TABLE)).variables()[0]
         for name, kind, number in t.leaves():
             self.assertEqual(t.find(name)[1], number, name)
+
+    def test_table_of_odd_and_even_length(self):
+        seen = set()
+        for i in range(40):
+            x = table([var('V%d' % (i * i * 7919), 0, UINT)])
+            seen.add(len(zlib.compress(x)) % 2)
+            self.assertEqual([len(t.globals) for t in Vfx(panel({1: []}, x, TABLE)).variables()], [1, 3], i)
+        self.assertEqual(seen, {0, 1})
 
     def test_links_say_page_and_plc(self):
         d = Vfx(panel({1: [], 100: [text('速度'), link(0, DINT, SPEED1)]}, TABLE))

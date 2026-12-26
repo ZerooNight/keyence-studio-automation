@@ -246,7 +246,7 @@ class Vfx:
                 p = m.start() + 4
         while p is not None:
             n, _, z = struct.unpack_from('<III', self.raw, p)
-            if n != z + 5 or self.raw[p + 12:p + 14] != b'\x78\x9c': break
+            if n - z not in (4, 5) or self.raw[p + 12:p + 14] != b'\x78\x9c': break      # 壓縮完是單數才補一個 0
             out.append(VarTable(zlib.decompress(self.raw[p + 12:p + 12 + z])))
             p += 8 + n
         return out
