@@ -80,6 +80,8 @@ def children(h, visible=True):
     return out
 
 
+VK = dict(enter=0x0D, esc=0x1B, back=8, space=0x20, pgup=0x21, pgdn=0x22, end=0x23, home=0x24, left=0x25, up=0x26, right=0x27, down=0x28,
+          delete=0x2E, f2=0x71)
 ARROWS = set(range(0x21, 0x29)) | {0x2E}
 
 
@@ -105,12 +107,12 @@ def write_png(path, w, h, rgb):
         f.write(b'\x89PNG\r\n\x1a\n' + ck(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + ck(b'IDAT', zlib.compress(raw, 6)) + ck(b'IEND', b''))
 
 
-def screenshot(h, path, crop=None):
-    """用 PrintWindow 擷取，視窗在看不到的桌面或被蓋住也可以。crop＝(x, y, 寬, 高)"""
+def pixels(h):
+    """用 PrintWindow 擷取，視窗在看不到的桌面或被蓋住也可以。回傳 (寬, 高, RGB)，視窗沒有大小就是 None"""
     l, t, r, b = rect(h)
     w, hh = r - l, b - t
     if w <= 0 or hh <= 0:
-        return False
+        return None
     dc = U.GetWindowDC(h)
     m = G.CreateCompatibleDC(dc)
     bm = G.CreateCompatibleBitmap(dc, w, hh)
@@ -126,6 +128,22 @@ def screenshot(h, path, crop=None):
     a = buf.raw
     rgb = bytearray(w * hh * 3)
     rgb[0::3], rgb[1::3], rgb[2::3] = a[2::4], a[1::4], a[0::4]
+    return w, hh, rgb
+
+
+def ticked(h):
+    """勾選格、圓點有沒有選上。.NET 做的按鈕問 BM_GETCHECK 永遠回 0，只好看格子左邊有沒有塗滿"""
+    w, hh, rgb = pixels(h)
+    i = (hh // 2 * w + 2) * 3
+    return min(rgb[i:i + 3]) < 215
+
+
+def screenshot(h, path, crop=None):
+    """把視窗存成 PNG。crop＝(x, y, 寬, 高)"""
+    got = pixels(h)
+    if not got:
+        return False
+    w, hh, rgb = got
     if crop:
         x, y, cw, ch = crop
         cw, ch = min(cw, w - x), min(ch, hh - y)

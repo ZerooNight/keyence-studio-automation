@@ -11,17 +11,15 @@
             kv.save()
             kv.copy_to(r'D:\\專案\\MyPlc_改好')
 
-座標是 KV STUDIO Ver.12G 繁體中文、1920×1080、縮放 100% 量的。換版本或語言要重量（見 README）。
+選單和按鈕的位置都在 layout.py。結構和變數的動作在 tables.py。
 """
 import glob, os, shutil, struct, tempfile, time
 from collections import namedtuple
 from hiddenwin import *
+from layout import *
+from tables import Tables
 
-EXE = r'C:\Program Files (x86)\KEYENCE\KVS12G\KVS11\KVS\Kvs.exe'
 Result = namedtuple('Result', 'ok steps messages')      # messages：錯誤和警告，每一行一個
-
-MENU_FILE, MENU_EDIT, MENU_CONVERT = 36, 89, 330        # 主選單的 x；y 都是 43
-VK = dict(enter=0x0D, esc=0x1B, back=8, end=0x23, home=0x24, left=0x25, up=0x26, right=0x27, down=0x28, pgdn=0x22, f2=0x71, space=0x20)
 
 
 def crlf(s):
@@ -33,7 +31,7 @@ def indent_level(s):
     return w.count('\t') + w.count(' ') // 4
 
 
-class KvStudio(HiddenApp):
+class KvStudio(Tables, HiddenApp):
     def __init__(self, project, exe=EXE):
         project = os.path.abspath(project)
         kpr = glob.glob(os.path.join(glob.escape(project), '*.kpr'))
@@ -46,13 +44,15 @@ class KvStudio(HiddenApp):
         try:
             self.main = self.wait(90, lambda: next((h for h in self.windows() if 'KV STUDIO -[' in text(h, 300)), None))
             assert self.main, 'KV STUDIO 沒有開起來'
-            self.wait(4)
+            self.wait(1)
             self.mem = K.VirtualAllocEx(self.hp, None, 8192, 0x3000, 4)      # 讀樹狀清單要用對方的記憶體
             w = C.c_int(0)
             K.IsWow64Process(self.hp, C.byref(w))
             self.is32 = bool(w.value)
             trees = [c for c in children(self.main) if 'SysTreeView32' in cls(c)]
             self.tree = max(trees, key=lambda c: rect(c)[3] - rect(c)[1])
+            assert self.wait(60, lambda: any(t == '功能塊' for t in self.names(0))), '專案樹沒有載完'
+            self.idle(1)                         # 還在載入的時候點，會沒有反應，讀到的都是空的
         except BaseException:
             self.close()
             raise
@@ -92,9 +92,10 @@ class KvStudio(HiddenApp):
         """點主選單，再依序點 path 裡每一層的 (x, y)（從那一層選單的左上角算）。
 
         WM_COMMAND 對這個程式沒有作用，所以是真的點選單。"""
+        self._leave_comment()
         for _ in range(4):
             base = set(self.windows())
-            self.click(self.main, x, 43)
+            self.click(self.main, x, MENU_Y)
             m = self.wait(1.5, lambda: self.new_windows(base))
             for n, (px, py) in enumerate(path):
                 if not m:
@@ -106,7 +107,7 @@ class KvStudio(HiddenApp):
                     m = self.wait(1.5, lambda: self.new_windows(base))
             if m:
                 return
-            self.click(self.main, 1500, 20)      # 點標題列，把選單收起來
+            self.click(self.main, *BLANK)        # 把選單收起來
             time.sleep(.5)
         raise RuntimeError('選單打不開')
 
@@ -143,8 +144,14 @@ class KvStudio(HiddenApp):
         go(send(tree, 0x110A, 0, 0), 0)
         return out
 
+    def names(self, depth=9):
+        """專案樹裡所有的名稱"""
+        return [t for _, t, _ in self.walk(depth=depth)]
+
     def _item(self, name):
-        q = [i for _, t, i in self.walk() if t == name]
+        """樹上的位置。樹上會把模組的注釋接在名稱後面（名稱:注釋），只給名稱也找得到"""
+        L = self.walk(depth=9)
+        q = [i for _, t, i in L if t == name] or [i for _, t, i in L if t.startswith(name + ':')]
         assert q, '專案樹裡沒有「%s」' % name
         i = q[0]
         send(self.tree, 0x1114, 0, i)
@@ -162,7 +169,8 @@ class KvStudio(HiddenApp):
         for m, w in ((0x200, 0), (0x201, 1), (0x202, 0), (0x203, 1), (0x202, 0)):
             U.PostMessageW(self.tree, m, w, lp)
             time.sleep(.05)
-        self.wait(2.5)
+        self.wait(1.5)
+        self.idle()
 
     def _context(self, name):
         x, y = self._item(name)
@@ -177,8 +185,40 @@ class KvStudio(HiddenApp):
         time.sleep(.2)
         return m[0]
 
+    def _item_menu(self, name, at, sure=''):
+        """在樹上按右鍵，點 at 那一項，回傳跳出來的視窗。sure：視窗上要有這句話才按確定"""
+        m = self._context(name)
+        base = set(self.windows())
+        self.click(m, *at)
+        d = self.wait(5, lambda: [h for h in self.new_windows(base) if cls(h) != cls(m)])
+        assert d, '選了沒有反應'
+        self.wait(.4)
+        if not sure:
+            return d[0]
+        said = self.describe(d[0])[1]
+        assert any(sure in s for s in said), said
+        self.press(d[0], '確定')
+        self.wait(1.2)
+        self.no_popup()
+
+    def rename_module(self, old, new):
+        d = self._item_menu(old, TREE_MODULE_RENAME)
+        assert text(d, 60) == '程式屬性', self.describe(d)
+        e = [c for c in children(d) if cls(c) == 'Edit' and text(c, 100) == old.split(':')[0]]
+        assert e, self.describe(d)
+        set_text(e[0], new)
+        time.sleep(.2)
+        assert text(e[0], 100) == new
+        self.press(d, 'OK')
+        self.wait(1.2)
+        self.no_popup()
+
+    def delete_module(self, name):
+        """刪模組或功能塊"""
+        self._item_menu(name, TREE_MODULE_DELETE, '可以將程式完全刪除嗎')
+
     # ---------- 階梯圖 ----------
-    def _view(self, x=620, y=400):
+    def _view(self, x=LADDER[0], y=LADDER[1]):
         l, t, _, _ = rect(self.main)
         return self.deepest(self.main, l + x, t + y)
 
@@ -186,7 +226,7 @@ class KvStudio(HiddenApp):
         """跳到行編號。編輯區用滑鼠點不動游標，只能走選單「跳轉」。"""
         f = lambda: self.dialogs('跳到指定行')
         if not f():
-            self.menu(MENU_EDIT, (90, 366), (90, 14))
+            self.menu(EDIT, *EDIT_GOTO)
         d = self.wait(4, f)[0]
         time.sleep(.1)
         e = next(c for c in children(d) if cls(c) == 'Edit')
@@ -200,7 +240,7 @@ class KvStudio(HiddenApp):
 
     def _rung(self, fn):
         """編輯→編輯列表：游標那一條的助記符。fn(現在的內容) 回傳新內容，None＝只看"""
-        self.menu(MENU_EDIT, (90, 594))
+        self.menu(EDIT, *EDIT_LIST)
         d = self.wait(5, lambda: self.dialogs('編輯列表'))[0]
         time.sleep(.15)
         e = next(c for c in children(d) if cls(c) == 'Edit')
@@ -220,9 +260,69 @@ class KvStudio(HiddenApp):
         return now
 
     def read_rung(self, line):
-        """第 line 行那一條的助記符"""
+        """第 line 行那一條的助記符。注釋、書籤、ST 框讀到的是空字串"""
         self.goto(line)
         return self._rung(lambda now: None)
+
+    def find_rung(self, line, must, span=24):
+        """在第 line 行附近找助記符裡有 must 的那一條，回傳 (行號, 助記符)。
+
+        畫面上的行號會跟匯出的差幾行（ST 框收起來只算一行），改之前用內容找比較保險。"""
+        for d in [0] + [s * k for k in range(1, span + 1) for s in (1, -1)]:
+            if line + d > 0:
+                now = self.read_rung(line + d)
+                if must in now:
+                    return line + d, now
+        raise LookupError('第 %d 行附近找不到「%s」' % (line, must))
+
+    def delete_rung(self, line, old):
+        """刪掉一整條。內容和 old 不一樣就不刪"""
+        now = self.read_rung(line)
+        assert crlf(now) == crlf(old), '不是這一條：%r' % now
+        self.menu(EDIT, *EDIT_DELETE_ROW)
+        self.wait(.6)
+        for d in self.dialogs('KV STUDIO'):
+            said = self.describe(d)[1]
+            assert not any('不能' in s for s in said), said
+            self.press(d, next(b for b in ('確定', '是') if any(s.replace('&', '').startswith(b) for s in said)))
+            self.wait(.4)
+        self.no_popup()
+
+    def set_comment(self, line, old, new):
+        """把第 line 行的注釋或書籤整段換掉。
+
+        這個框讀不到內容，old 只用來算要刪幾個字；改完要匯出文字來對。"""
+        self.goto(line)
+        v = self._view()
+        kids = set(children(self.main))
+        key(v, VK['enter'])
+        f = lambda: [c for c in children(self.main) if c not in kids and rect(c)[2] - rect(c)[0] > 300 and rect(c)[3] - rect(c)[1] > 22]
+        assert self.wait(4, lambda: '注釋編輯中' in self.title() and f()), '第 %d 行不是注釋' % line
+        self.wait(.4)
+        e = f()[-1]
+        key(e, VK['down'], old.count('\n') + 2, .01)
+        key(e, VK['end'])
+        self.idle()
+        key(e, VK['back'], len(old) + 20, .006)
+        self.idle()
+        for n, s in enumerate(new.split('\n')):
+            if n:
+                key(e, VK['enter'])
+            type_chars(e, s)
+        self.idle()
+        self._leave_comment()
+        self.no_popup()
+
+    def _leave_comment(self):
+        """停在注釋裡的時候選單打不開，先按 Esc 離開（內容會留著）"""
+        for _ in range(4):
+            if '注釋編輯中' not in self.title():
+                return
+            size = lambda c: (rect(c)[2] - rect(c)[0], rect(c)[3] - rect(c)[1])
+            wide = [c for c in children(self.main) if '.Window.8.' in cls(c) and size(c)[0] > 1000 and size(c)[1] > 22 and rect(c)[1] > 110]      # 110 以上是選單和工具列
+            key(min(wide, key=lambda c: size(c)[0] * size(c)[1]), VK['esc'])      # 最小的那個就是注釋的框
+            self.wait(.5)
+        raise RuntimeError('離不開注釋')
 
     def replace_rung(self, line, old, new):
         """內容和 old 完全一樣才換成 new，不一樣就丟例外、什麼都不改"""
@@ -238,7 +338,7 @@ class KvStudio(HiddenApp):
             assert now == '', '不是空行：%r' % now
             return new
         self.goto(line)
-        self.menu(MENU_EDIT, (90, 394), (90, 36))
+        self.menu(EDIT, *EDIT_INSERT_ROW)
         time.sleep(.35)
         self._rung(f)
 
@@ -279,15 +379,21 @@ class KvStudio(HiddenApp):
         self.goto(line)
         v = self._view()
         base, kids = set(self.windows()), set(children(self.main))
-        l, t, _, _ = rect(self.main)
-        U.PostMessageW(v, 0x7B, v, (t + 250) << 16 | (l + 620))
+        l, t, _, _ = rect(v)                      # 照階梯圖算，上面的變數表展開時才不會按錯
+        U.PostMessageW(v, 0x7B, v, (t + 90) << 16 | (l + 190))
         m = self.wait(3, lambda: self.new_windows(base))[0]
         time.sleep(.3)
         base = set(self.windows())
-        self.click(m, 80, 507)
+        up, sub = RUNG_ST
+        self.click(m, 80, rect(m)[3] - rect(m)[1] + up)
         m = self.wait(3, lambda: self.new_windows(base))[0]
         time.sleep(.3)
-        self.click(m, 90, 66)
+        if rect(m)[3] - rect(m)[1] < 200:         # 這種專案的選單少兩項，照原本的位置會按到別的
+            for _ in range(2):
+                self.click(self.main, *BLANK)
+                self.wait(.3)
+            raise RuntimeError('這個專案是用「標號」寫的，沒有 ST，只有腳本')
+        self.click(m, *sub)
         f = lambda: [c for c in children(self.main) if c not in kids and rect(c)[2] - rect(c)[0] > 1000 and rect(c)[3] - rect(c)[1] > 22]
         assert self.wait(5, lambda: self._editing() and f()), self.title()
         time.sleep(.4)
@@ -299,15 +405,17 @@ class KvStudio(HiddenApp):
         """改第 line 行、往右 right 格的那個 ST／腳本框裡的幾行，其他行不動。
 
         current：框裡現在的全文（從匯出的 HTML 拿，見 kvparse.st_blocks）
-        changes：[(動作, 原本那一行, 新的文字)]，動作是 replace／after／before／delete。
-                 「原本那一行」在 current 裡要剛好出現一次；新的文字照原行的縮排往下算"""
+        changes：[(動作, 原本那一行, 新的文字)]，動作是 replace／after／before／delete／append（接在那一行後面）。
+                 「原本那一行」在 current 裡要剛好出現一次；新的文字照原行的縮排往下算
+
+        框裡的字讀不到，這裡不會核對 current。行號算錯時會改到隔壁的框，轉換也不會報錯，
+        所以改完一定要匯出，用 kvdiff.py 逐行看。"""
         src = current.replace('\r', '').split('\n')
         todo = []
         for act, anchor, *new in changes:
             q = [i for i, s in enumerate(src) if s.strip() == anchor.strip()]
             assert len(q) == 1, '「%s」出現 %d 次' % (anchor, len(q))
             todo.append((q[0], act, new[0] if new else ''))
-        assert all(i or act != 'before' for i, act, _ in todo), '第一行前面不能用 before，改用 replace 帶兩行'
         self.goto(line)
         v = self._view()
         send(v, 0x07)
@@ -320,6 +428,8 @@ class KvStudio(HiddenApp):
         e = [c for c in children(self.main) if c not in kids and rect(c)[2] - rect(c)[0] > 300 and rect(c)[3] - rect(c)[1] > 22][-1]
         at = 0
         for i, act, new in sorted(todo, key=lambda z: -z[0]):      # 從下往上改，上面的行號才不會變
+            if act == 'before' and i == 0:                         # 第一行前面沒有行可以接，改成重打第一行
+                act, new = 'replace', new + '\n' + src[0].strip()
             go = i - 1 if act == 'before' else i
             key(e, VK['down' if go > at else 'up'], abs(go - at), .006)
             key(e, VK['end'])
@@ -336,121 +446,18 @@ class KvStudio(HiddenApp):
             elif act == 'delete':
                 key(e, VK['back'], indent_level(s) + 1, .006)
                 at = max(0, i - 1)
+            elif act == 'append':
+                type_chars(e, new)
             else:
                 self._type_lines(e, indent_level(s), lines)
                 at += len(lines)
             self.idle()
         self._leave_st(e)
 
-    # ---------- 表格（結構、變數） ----------
-    def _edits(self, grid, root):
-        return [c for c in children(root) if (cls(c) == 'Edit' or '.Edit.' in cls(c)) and U.IsChild(W.HWND(grid), W.HWND(c))]
-
-    def _cell(self, grid, root, s):
-        f = lambda: self._edits(grid, root)
-        if not f():
-            key(grid, VK['f2'])
-        e = self.wait(2, f)
-        assert e, '沒有輸入框：' + s
-        set_text(e[0], s)
-        time.sleep(.2)
-        assert text(e[0]) == s
-        key(e[0], VK['enter'])
-        self.wait(.6)
-
-    def _cell_text(self, grid):
-        f = lambda: self._edits(grid, self.main)
-        key(grid, VK['f2'])
-        e = self.wait(1, f)
-        if not e:
-            return None
-        t = text(e[0])
-        key(e[0], VK['esc'])
-        self.wait(.3)
-        return t
-
-    def _move(self, grid, name, n=1):
-        key(grid, VK[name], n, .1)
-        self.wait(.15)
-
-    def _open_grid(self, name):
-        self.open_module(name)
-        self.no_popup()
-        g = self._view(530, 300)
-        send(g, 0x07)
-        return g
-
-    def add_struct(self, name, members):
-        """新增結構。members：[(名稱, 型別)]"""
-        m = self._context('結構')
-        self.click(m, 60, 83)
-        f = lambda: [h for h in self.windows() if text(h, 100) == '創建一個新結構']
-        d = self.wait(4, f)[0]
-        time.sleep(.5)
-        e = next(c for c in children(d) if text(c, 100) == 'NewStructure')
-        set_text(e, name)
-        time.sleep(.3)
-        self.press(d, 'OK')
-        self.wait(2.5)
-        self.no_popup()
-        g = self._view(530, 182)
-        send(g, 0x07)
-        for n, (a, b) in enumerate(members):
-            if n:
-                self._move(g, 'down')
-                self._move(g, 'left', 2)
-            self._cell(g, self.main, a)
-            self._cell(g, self.main, b)
-
-    def add_member(self, struct_name, name, typ):
-        """在現有結構最後面加一個成員。加在中間會讓別的程式（例如人機）記的位址移位"""
-        g = self._open_grid(struct_name)
-        self._move(g, 'pgdn', 8)
-        self._move(g, 'left', 3)
-        for _ in range(3):
-            t = self._cell_text(g)
-            if t == '':
-                break
-            self._move(g, 'down')
-        assert t == '', '最後一列不是空的：%r' % t
-        self._cell(g, self.main, name)
-        self.wait(1.2)
-        g = self._open_grid(struct_name)          # 填完一格畫面會跳到別的模組，要重新打開，不然會出 ASSERT
-        self._move(g, 'pgdn', 8)
-        self._move(g, 'left', 3)
-        for _ in range(4):
-            if self._cell_text(g) == name:
-                break
-            self._move(g, 'up')
-        else:
-            raise RuntimeError('找不到剛加的 ' + name)
-        self._move(g, 'right')
-        if self._cell_text(g) != typ:
-            self._cell(g, self.main, typ)
-            self.wait(1.2)
-        self.no_popup()
-
-    def add_global(self, name, typ):
-        """在全域變數表最後面加一個"""
-        self.open_module('變數')
-        w = next(h for h in self.windows() if text(h, 100) == '變數編輯')
-        g = next(c for c in children(w) if text(c, 60) == 'kvVariableGrid1')
-        send(g, 0x07)
-        self.wait(.4)
-        self._move(g, 'pgdn', 12)
-        self._move(g, 'down', 6)
-        key(g, VK['f2'])
-        e = self.wait(2, lambda: self._edits(g, w))
-        assert e and text(e[0]) == '', '最後一列不是空的'
-        self._cell(g, w, name)
-        self._cell(g, w, typ)
-        U.PostMessageW(w, 0x10, 0, 0)
-        self.wait(.8)
-
     def add_module(self, name, local_vars=()):
-        """新增「每次掃描執行型模組」。local_vars：[(名稱, 型別)]"""
+        """新增「每次掃描執行型模組」，放在最後一個。local_vars：[(名稱, 型別)]。裡面是空的，END 和 ENDH 要自己加"""
         m = self._context('每次掃描執行型模組')
-        self.click(m, 60, 128)
+        self.click(m, *TREE_MODULE_NEW)
         d = self.wait(4, lambda: self.dialogs('新建程式'))[0]
         time.sleep(.4)
         e = next(c for c in children(d) if cls(c) == 'Edit')
@@ -460,45 +467,100 @@ class KvStudio(HiddenApp):
         self.wait(2.5)
         self.no_popup()
         if local_vars:
-            self.click(self.main, 1919, 140)      # 展開變數區塊
-            f = lambda: [c for c in children(self.main) if text(c, 60) == 'kvVariableGrid1']
-            g = self.wait(4, f)[0]
+            self.open_module(name)
+        for a, b in local_vars:
+            self.add_local(a, b)
+
+    # ---------- 整個專案替換 ----------
+    def _replace_all(self, tab, pairs, options):
+        """編輯→查找/替換→全部替換。回傳每一組跳出來的訊息"""
+        self.menu(EDIT, *EDIT_FIND)
+        d = self.wait(5, lambda: [h for h in self.windows() if text(h, 60) == '查找/替換'])
+        assert d, '查找視窗沒有出來。先用 open_module 打開任何一個模組'
+        d = d[0]
+        self.wait(.6)
+        if tab:
+            self.click(d, *tab)
+            self.wait(.7)
+        seen = lambda kind: [c for c in children(d) if kind(cls(c)) and U.IsWindowVisible(W.HWND(c))]
+        button = lambda s: next(c for c in seen(lambda k: '.Button.' in k) if text(c, 60).startswith(s))
+        for name, on in options:
+            c = button(name)
+            if ticked(c) != on:
+                U.PostMessageW(c, 0xF5, 0, 0)
+                self.wait(.3)
+            assert ticked(c) == on, name
+        out = []
+        for a, b in pairs:
+            e = sorted((c for c in seen(lambda k: k == 'Edit' or '.Edit.' in k) if rect(c)[0] < rect(d)[0] + 450), key=lambda c: rect(c)[1])[:2]
+            for c, s in zip(e, (a, b)):
+                set_text(c, s)
+            self.wait(.3)
+            assert [text(c, 400) for c in e] == [a, b], [text(c, 400) for c in e]
+            U.PostMessageW(button('全部替換'), 0xF5, 0, 0)
+            self.wait(40, lambda: self.dialogs('KV STUDIO'))
+            self.wait(.3)
+            said = []
+            for h in self.dialogs('KV STUDIO'):
+                labels = [s.replace('&', '') for s in self.describe(h)[1]]
+                said += labels
+                self.press(h, next(b for b in ('確定', '是', 'OK') if any(s.startswith(b) for s in labels)))
+            out.append((a, b, [s for s in said if s not in ('確定', '是(Y)', '否(N)', 'OK', '取消')]))
             self.wait(.5)
-            send(g, 0x07)
-            for n, (a, b) in enumerate(local_vars):
-                if n:
-                    self._move(g, 'down')
-                    self._move(g, 'left', 2)
-                self._cell(g, self.main, a)
-                self._cell(g, self.main, b)
-            self.click(self.main, 1919, 140)
-            self.wait(1)
+        U.PostMessageW(button('關閉'), 0xF5, 0, 0)
+        self.wait(.6)
+        self.no_popup()
+        return out
+
+    def replace_device(self, pairs):
+        """整個專案的元件（變數、位址）換名。pairs：[(前, 後)]"""
+        return self._replace_all(None, pairs, [('整個專案', True)])
+
+    def replace_text(self, pairs):
+        """整個專案的文字替換：行注釋、ST、腳本、字串一起換。不換程式名稱，大小寫要一樣"""
+        return self._replace_all(FIND_TEXT_TAB, pairs, [('整個專案', True), ('替換為以下', True), ('程式名稱', False), ('區分大小寫', True)])
 
     # ---------- 轉換、存檔、匯出 ----------
     def convert(self):
         """轉換整個專案，回傳 Result。ok＝沒有錯誤（警告看 messages）"""
-        self.menu(MENU_CONVERT, (60, 13))
-        d = self.wait(90, lambda: self.dialogs('轉換結果'))[0]
-        time.sleep(.4)
-        lines = self.describe(d)[1]
-        self.press(d, 'OK')
+        self.menu(CONVERT, *CONVERT_ALL)
+        failed = lambda: [h for h in self.dialogs() if any('轉換失敗' in s for s in self.describe(h)[1])]
+        d = self.wait(120, lambda: self.dialogs('轉換結果') or failed())
+        assert d, '轉換沒有反應'
+        self.wait(.4)
+        lines = self.describe(d[0])[1]
+        self.press(d[0], 'OK' if any(s.replace('&', '') == 'OK' for s in lines) else '確定')
         self.wait(1.2)
         msgs = []
         for c in children(self.main):
             if 'SysTreeView32' in cls(c) and c != self.tree:
                 msgs += [t for depth, t, _ in self.walk(c, 1) if depth and '■' not in t]
-        return Result(any('轉換成功' in s for s in lines), next((s for s in lines if '步數' in s), ''), msgs)
+        ok = any('轉換成功' in s for s in lines) and not any('轉換失敗' in s for s in lines)
+        return Result(ok, next((s for s in lines if '步數' in s), ''), msgs)
 
     def save(self):
-        """存到複本裡（不是原本的專案）"""
-        self.click(self.main, 77, 69)
-        assert self.wait(10, lambda: '*' not in self.title()), '沒有存成功'
-        self.wait(1.5)
-        self.no_popup()
+        """存到複本裡（不是原本的專案）。
+
+        存檔的瞬間標題會變成空白，只看「沒有 *」會以為存好了，拿到的還是舊檔。
+        所以要等標題回來、沒有 *，而且檔案不再變。"""
+        def files():
+            L = [os.path.join(self.project, f) for f in os.listdir(self.project)]
+            return sorted((f, os.path.getmtime(f), os.path.getsize(f)) for f in L)
+        clean = lambda: '[' in self.title() and '*' not in self.title()
+        self.click(self.main, *SAVE)
+        assert self.wait(30, clean), '沒有存成功'
+        before = None
+        for _ in range(40):
+            self.wait(1.5)
+            now = files()
+            if now == before and clean():
+                return self.no_popup()
+            before = now
+        raise RuntimeError('檔案一直在變')
 
     def copy_to(self, dst):
         """把存好的複本放到新資料夾。資料夾不能已經存在"""
-        assert '*' not in self.title(), '還沒存檔'
+        assert '[' in self.title() and '*' not in self.title(), '還沒存檔'
         shutil.copytree(self.project, dst)
 
     def export_html(self, out):
@@ -508,7 +570,7 @@ class KvStudio(HiddenApp):
         out = os.path.abspath(out)
         os.makedirs(out, exist_ok=True)
         named = lambda t: [h for h in self.windows() if text(h, 100) == t]
-        self.menu(MENU_FILE, (84, 379), (60, 13))
+        self.menu(FILE, *FILE_EXPORT_HTML)
         d = self.wait(5, lambda: self.dialogs('HTML'))[0]
         time.sleep(.5)
         e = next(c for c in children(d) if cls(c) == 'Edit')
@@ -534,3 +596,15 @@ class KvStudio(HiddenApp):
                 break
             time.sleep(.1)
         return len(os.listdir(out)), skipped
+
+    def export_text(self, out):
+        """匯出 HTML 再轉成文字，放到 out（不能已經存在）。回傳跳過的功能塊"""
+        import kvparse
+        os.makedirs(out)
+        tmp = tempfile.mkdtemp(prefix='kvhtml_')
+        try:
+            skipped = self.export_html(tmp)[1]
+            kvparse.convert(tmp, out)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        return skipped

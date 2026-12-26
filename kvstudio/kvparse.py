@@ -252,9 +252,10 @@ def process_rung(rows, lines):
         a = x and x.get('vl') in ('VlineDown', 'VlineUpDown')
         bb = y and y.get('vl') in ('VlineUp', 'VlineUpDown')
         return bool(a or bb)
-    # 接續記號：LLINE 在 RLINE 左邊的欄位，逐欄算時會先讀到空值，所以有 RLINE 的迴路算兩遍
-    has_conn = any(x and x.get('cls') == 'RLINE' for row in grid for x in row)
-    for _pass in range(2 if has_conn else 1):
+    # 接續記號：LLINE 在 RLINE 左邊的欄位，逐欄算時會先讀到空值，接了幾次就要多算幾遍
+    has_conn = sum(bool(x and x.get('cls') == 'RLINE') for row in grid for x in row)
+    CONN.clear()
+    for _pass in range(has_conn + 1):
         left = [[None] * (C + 1) for _ in range(R)]
         for r in range(R): left[r][0] = TRUE
         stmts = []
@@ -377,25 +378,31 @@ def st_blocks(path):
             cur.append(l.split('| ', 1)[1] if '| ' in l else '')
     return {n: '\n'.join(b) for n, b in out.items()}
 
-if __name__ == '__main__':
-    src = sys.argv[1]; dst = sys.argv[2]
+def convert(src, dst):
+    """把匯出的資料夾整個轉成文字。回傳 {模組: 內容}"""
     os.makedirs(dst, exist_ok=True)
-    allj = {}
+    allj, bad = {}, []
     for f in sorted(glob.glob(os.path.join(glob.escape(src), '*.html'))):
         name = os.path.basename(f)[:-5]
         try:
             items = parse_file(f)
-        except Exception as ex:
-            import traceback; traceback.print_exc(); print('FAIL', name, ex); continue
-        txt = to_text(name, items)
-        Path(dst, name + '.txt').write_text(txt, 'utf-8')
-        def ser(o):
-            if isinstance(o, tuple): return list(o)
-            return str(o)
+        except Exception as e:
+            bad.append('%s：%r' % (name, e))
+            continue
+        Path(dst, name + '.txt').write_text(to_text(name, items), 'utf-8')
         for it in items:
             for s in it.get('stmts', []):
                 s['cond_s'] = render(s['cond']); s.pop('cond', None)
                 if s.get('fb'): s['fb'] = dict(inst=s['fb']['inst'], name=s['fb']['name'], ins=s['fb']['ins'], outs=s['fb']['outs'])
         allj[name] = items
-        print(name, len(items))
     Path(dst, '_all.json').write_text(json.dumps(allj, ensure_ascii=False, indent=0), 'utf-8')
+    if bad:
+        raise RuntimeError('其他都轉好了，這幾個讀不懂：' + '；'.join(bad))
+    return allj
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    for name, items in convert(*sys.argv[1:]).items():
+        print(name, len(items))

@@ -10,27 +10,57 @@
 
 | | 工具 | 做什麼 |
 |---|---|---|
-| KV STUDIO | `kvstudio/kvstudio.py` | 改迴路、改 ST、加結構／變數／模組、轉換、存檔、匯出 HTML |
+| KV STUDIO | `kvstudio/kvbatch.py` | **平常用這個。** 一次做好幾份：改 → 轉換 → 存檔 → 匯出 → 列出差在哪 → 存成新資料夾 |
+| | `kvstudio/kvstudio.py` | 每個動作：迴路、ST、注釋、模組、功能塊、結構、變數、整個專案替換 |
 | | `kvstudio/kvparse.py` | 匯出的 HTML → 「IF 條件 THEN 動作」文字，好搜尋、好比對、可以放 git |
 | | `kvstudio/kvdiff.py` | 比兩版程式，不看行號 |
+| | `kvstudio/nameclash.py` | 傳到 PLC 之前，查有沒有跟舊程式撞名 |
 | | `kvstudio/ladder_sim.py`、`st_sim.py` | 直接跑匯出的文字，不用 PLC 就能重現問題 |
-| VT STUDIO | `vtstudio/vtstudio.py` | 打得開嗎、每頁燈滅／燈亮／按著都擷圖、讀元件的屬性視窗 |
-| | `vtstudio/imgdiff.py` | 比兩批擷圖，確認只有改的那頁變 |
+| VT STUDIO | `examples/check_panel.py` | **平常用這個。** 打開、校驗、每頁每種狀態擷圖、做成一頁前後對照 |
+| | `vtstudio/vtstudio.py` | 上面的每一步單獨跑，還有切語言、多狀態燈、讀元件的屬性視窗 |
+| | `vtstudio/imgdiff.py` | 比兩批擷圖 |
+
+## 說明
+
+- [KV STUDIO：怎麼改程式、遇過的問題](kvstudio/README.md)
+- [VT STUDIO：檢查人機檔、遇過的問題](vtstudio/README.md)
+- [不用 PLC 的模擬](kvstudio/SIMULATION.md)
+- [電腦上沒問題，上機才會遇到的](ON_MACHINE.md)
+- [原理：為什麼看不到也能操作](HOW_IT_WORKS.md)
 
 ## 開始用
 
 Windows、Python 3（用 3.12 測過），不用裝其他套件。
 
+先看它動。這個不需要 KEYENCE 的軟體，跑完看它擷的 `hidden_demo.png`：
+
 ```powershell
 python -X utf8 examples/hidden_demo.py
-python -X utf8 tests/test_sim.py
-python -X utf8 examples/edit_ladder.py D:\專案\MyPlc D:\專案\MyPlc_改好
-python -X utf8 examples/check_panel.py 舊.vfx 新.vfx 比對資料夾
 ```
 
-第一行是示範，不需要 KEYENCE 的軟體，跑完看它擷的 `hidden_demo.png`。
+改程式：
+
+```powershell
+python -X utf8 kvstudio/kvbatch.py D:\專案\MyPlc D:\專案\結果 v2=examples/edit_ladder.py
+```
+
+檢查人機檔：
+
+```powershell
+python -X utf8 examples/check_panel.py 舊.vfx 新.vfx D:\專案\比對
+```
 
 `-X utf8` 不能省，不然中文檔名會出錯。
+
+## 測試
+
+| | 要什麼 |
+|---|---|
+| `tests/test_sim.py`、`tests/test_tools.py` | 什麼都不用，幾秒鐘 |
+| `tests/live_kv.py <專案>` | 真的開 KV STUDIO，把每個動作做一次再拆掉，確認專案沒有變 |
+| `tests/live_vt.py <檔.vfx>` | 真的開 VT STUDIO，把每種檢查跑一次 |
+
+換了版本、語言、螢幕大小，先跑後面兩個。
 
 ## 安全
 
@@ -44,9 +74,7 @@ python -X utf8 examples/check_panel.py 舊.vfx 新.vfx 比對資料夾
 
 ## 座標
 
-KV STUDIO 繁體中文 Ver.12G、VT STUDIO 簡體中文 Ver.8G、1920×1080、縮放 100%。其他版本、語言要自己重量：用 `hiddenwin.screenshot()` 擷一張，改程式最上面的數字和按鈕文字。
-
-做法和踩過的雷：[KV STUDIO](kvstudio/README.md)、[VT STUDIO](vtstudio/README.md)。
+KV STUDIO 繁體中文 Ver.12G、VT STUDIO 簡體中文 Ver.8G、1920×1080、縮放 100%。其他版本、語言要自己重量：用 `hiddenwin.screenshot()` 擷一張，KV STUDIO 改 `kvstudio/layout.py`，VT STUDIO 改 `vtstudio/vtstudio.py` 最上面。
 
 ## 授權
 
